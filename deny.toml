@@ -1,0 +1,42 @@
+# cargo-deny: known vulnerabilities, licences, and where crates come from,
+# for every crate in Cargo.lock. Run it as CI does: `cargo deny check`.
+
+[graph]
+targets = [
+    "armv5te-unknown-linux-musleabi",
+    "x86_64-unknown-linux-musl",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+unmaintained = "all"
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # The Chumby's soft floating point, through the neochumby crate: GCC's,
+    # whose exception lets a program of any licence link it.
+    { crate = "neochumby-softfloat", allow = ["GPL-3.0-or-later WITH GCC-exception-3.1"] },
+    # Mozilla's root certificates, as data.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

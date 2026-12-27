@@ -1,0 +1,8 @@
+/target
+/build
+# Settings hold a Frigate password: they belong in neochumbyd's state
+# directory, never here.
+/settings*
+*.pem
+.env*
+.DS_Store

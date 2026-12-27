@@ -1,0 +1,80 @@
+[package]
+name = "neochumby-frigate"
+description = "Frigate's cameras and detections on a Chumby Classic, for neochumby"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/johnmerchant/neochumby-frigate"
+keywords = ["chumby", "neochumby", "frigate", "nvr"]
+categories = ["embedded", "multimedia::video"]
+publish = false
+default-run = "neochumby-frigate"
+
+# Three programs, and a library of what they share:
+#   neochumby-frigate            the Chumby's: the screen
+#   neochumby-frigate-watch      the Chumby's: opens the app on a detection,
+#                                if the settings ask for that
+#   neochumby-frigate-companion  neochumbyd's: talks to Frigate, and scales
+#                                its pictures
+[lib]
+name = "neochumby_frigate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neochumby-frigate"
+path = "src/main.rs"
+
+[[bin]]
+name = "neochumby-frigate-watch"
+path = "src/watch.rs"
+
+[[bin]]
+name = "neochumby-frigate-companion"
+path = "src/companion.rs"
+
+[package.metadata.neochumby]
+title = "FRIGATE"
+exec = "neochumby-frigate"
+service = "neochumby-frigate-watch"
+companion = "neochumby-frigate-companion"
+neochumbyd = "required"
+color = "3a86c8"
+# No network: only the companion, on the server, talks to Frigate.
+access = ["fb", "touch"]
+
+[dependencies]
+embedded-graphics = "0.8"
+neochumby-proto = "0.0.3"
+serde = { version = "1", features = ["derive"] }
+
+# The Chumby's programs. Elsewhere the screen's layout, drawing and logic
+# are tested without one.
+[target.'cfg(target_arch = "arm")'.dependencies]
+neochumby = "0.0.8"
+neochumby-sys = "0.0.11"
+
+# The companion's. tools/tree builds every program for the Chumby too, where
+# the companion never runs and goes without these.
+[target.'cfg(not(target_arch = "arm"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jiff = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+# No `rustls` feature: it brings in aws-lc, which needs a C toolchain that
+# cross-builds don't have. src/server/tls.rs is the TLS.
+ureq = { version = "~3.6", default-features = false }
+webpki-roots = "1"
+
+[target.'cfg(not(target_arch = "arm"))'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = 2
+lto = true
+panic = "abort"
+codegen-units = 1
+debug = "line-tables-only"

@@ -1,0 +1,108 @@
+# On every push and pull request: formatting, lints and tests on the host
+# (against a made-up Frigate on 127.0.0.1), the binaries for the Chumby and
+# for the server, and what the dependencies are licensed as, come from, and
+# have been warned about.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly: an advisory can be published on any day.
+    - cron: '41 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every action is pinned to a full commit id, with the version it was in a
+# comment: a tag can be moved to other code, a commit can't.
+env:
+  CARGO_TERM_COLOR: always
+  # As neochumby's CI has them.
+  ZIG_VERSION: 0.17.1
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+
+jobs:
+  host:
+    name: Format, lint, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: shellcheck dev/demo
+
+  cross:
+    name: Build for the Chumby and the server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # neochumby's linker and C compiler for the Chumby (tools/zigcc), which
+      # its tools/tree builds apps with.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: johnmerchant/neochumby
+          ref: 3387ec6c50bed256e06b25bd3f10ff26393c6fcb
+          path: target/neochumby
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
+        with:
+          toolchain: stable
+          targets: armv5te-unknown-linux-musleabi, x86_64-unknown-linux-musl
+          components: clippy
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+      - name: The Chumby's programs
+        env:
+          CARGO_TARGET_ARMV5TE_UNKNOWN_LINUX_MUSLEABI_LINKER: ${{ github.workspace }}/target/neochumby/tools/zigcc
+          CARGO_TARGET_ARMV5TE_UNKNOWN_LINUX_MUSLEABI_RUSTFLAGS: -C link-self-contained=no -C target-cpu=arm926ej-s
+          CC_armv5te_unknown_linux_musleabi: ${{ github.workspace }}/target/neochumby/tools/zigcc
+          AR_armv5te_unknown_linux_musleabi: ${{ github.workspace }}/target/neochumby/tools/zigar
+        run: |
+          cargo clippy --locked --release --target armv5te-unknown-linux-musleabi -- -D warnings
+          cargo build --locked --release --target armv5te-unknown-linux-musleabi
+      - name: The companion
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: ${{ github.workspace }}/target/neochumby/tools/zigcc-x86_64
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C link-self-contained=no
+          CC_x86_64_unknown_linux_musl: ${{ github.workspace }}/target/neochumby/tools/zigcc-x86_64
+          AR_x86_64_unknown_linux_musl: ${{ github.workspace }}/target/neochumby/tools/zigar
+        run: cargo build --locked --release --target x86_64-unknown-linux-musl --bin neochumby-frigate-companion
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16
+        with:
+          toolchain: stable
+      - name: cargo-deny, checked against its SHA-256
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP"
+          deny=cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl
+          curl -fsSLo deny.tgz "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$deny.tar.gz"
+          echo "$CARGO_DENY_SHA256  deny.tgz" | sha256sum -c -
+          tar -xzf deny.tgz -C bin --strip-components 1 "$deny/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: cargo deny --locked check

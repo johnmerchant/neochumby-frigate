@@ -1,0 +1,158 @@
+#!/bin/sh
+# The app on an emulated Chumby, with its companion under a neochumbyd on
+# this machine:
+#
+#   dev/demo start [SETTINGS]   builds what is missing, starts both, and
+#                               opens the app. SETTINGS is a file as the
+#                               README's "Settings" has it; without one, a
+#                               made-up Frigate runs here for it
+#                               (examples/fake-frigate.rs)
+#   dev/demo tap X Y            a touch at that pixel of the screen
+#   dev/demo shot OUT.png       the screen
+#   dev/demo log                the Chumby's log, and the companion's
+#   dev/demo stop               stops what start started, and removes its
+#                               copy of the settings
+#
+# NEOCHUMBY is a checkout of neochumby with its submodules (../neochumby if
+# unset), whose `nix develop` has the tools; or have what its
+# CONTRIBUTING.md lists, and set NEOCHUMBY_NIX= (empty). The emulated Chumby
+# has no network: it reaches this neochumbyd over its serial line, and only
+# the companion, here, talks to Frigate. DEMO is where it all goes, a
+# directory of its own in the temporary directory if unset; REBUILD=1
+# builds the app again.
+set -eu
+app=$(cd "$(dirname "$0")/.." && pwd)
+usage="usage: dev/demo start [SETTINGS] | tap X Y | shot OUT.png | log | stop"
+neochumby=${NEOCHUMBY:-$app/../neochumby}
+[ -x "$neochumby/dev/emulate" ] || {
+  echo "dev/demo: no neochumby checkout at $neochumby: set NEOCHUMBY" >&2
+  exit 1
+}
+neochumby=$(cd "$neochumby" && pwd)
+demo=${DEMO:-${TMPDIR:-/tmp}/neochumby-frigate-demo-$(id -u)}
+port=${FAKE_PORT:-5000}
+
+# In neochumby's checkout, with its tools.
+tools() {
+  if [ -n "${NEOCHUMBY_NIX-1}" ]; then
+    (cd "$neochumby" && nix develop -c "$@")
+  else
+    (cd "$neochumby" && "$@")
+  fi
+}
+emu() { tools dev/emulate --state "$demo/emu" "$@"; }
+
+# Stops the program whose number is in $demo/$1.pid, if it still is it.
+finish() {
+  [ -f "$demo/$1.pid" ] || return 0
+  pid=$(cat "$demo/$1.pid")
+  case $(ps -o command= -p "$pid" 2>/dev/null || true) in
+    *"$1"*)
+      kill "$pid"
+      # neochumbyd gives its companions a few seconds to go.
+      i=0
+      while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do
+        i=$((i + 1))
+        sleep 0.1
+      done
+      ;;
+  esac
+  rm -f "$demo/$1.pid"
+}
+
+stop() {
+  if [ -d "$demo/emu" ]; then emu stop > /dev/null 2>&1 || true; fi
+  finish neochumbyd
+  finish fake-frigate
+  rm -rf "$demo/nd" "$demo/made" "$demo/emu" "$demo/line.sock"
+}
+
+# Waits for a line in the Chumby's log.
+wait_log() {
+  emu wait log "$1" "$2" || {
+    echo "dev/demo: $3; the log:" >&2
+    emu log | tail -n 30 >&2
+    exit 1
+  }
+}
+
+start() {
+  settings=${1:-}
+  [ -z "$settings" ] || [ -f "$settings" ] || {
+    echo "dev/demo: no file $settings" >&2
+    exit 1
+  }
+  umask 077
+  mkdir -p "$demo"
+  stop
+  if [ ! -f "$demo/tree/apps/frigate/manifest" ] || [ -n "${REBUILD:-}" ]; then
+    tools tools/tree "$demo/tree" --server-target host "$app"
+    # What the tree is synced with: the stick has it all already, and the
+    # serial line is better left to the app.
+    rm -f "$demo/tree/neochumby-sync"
+  fi
+  tools cargo build -q --release -p neochumbyd
+
+  mkdir -p "$demo/nd/apps/frigate" "$demo/made"
+  if [ -n "$settings" ]; then
+    cp "$settings" "$demo/nd/apps/frigate/settings"
+    # The authority's file it may name, from beside it.
+    ca=$(sed -n 's/^ca=//p' "$settings")
+    [ -z "$ca" ] || cp "$(cd "$(dirname "$settings")" && realpath "$ca")" "$demo/nd/apps/frigate/$ca"
+  else
+    (cd "$app" && tools cargo build -q --manifest-path "$app/Cargo.toml" --example fake-frigate)
+    nohup "$app/target/debug/examples/fake-frigate" "$port" --detect "${DETECT:-120}" > "$demo/fake.log" 2>&1 &
+    echo $! > "$demo/fake-frigate.pid"
+    printf 'url=http://127.0.0.1:%s\nnotify=%s\n' "$port" "${NOTIFY:-}" > "$demo/nd/apps/frigate/settings"
+  fi
+
+  nohup "$neochumby/target/release/neochumbyd" serve --state "$demo/nd" --tree "$demo/tree" \
+    --api 127.0.0.1:0 --listen-unix "$demo/line.sock" --no-catalog-refresh > "$demo/neochumbyd.log" 2>&1 &
+  echo $! > "$demo/neochumbyd.pid"
+  i=0
+  until [ -S "$demo/line.sock" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 100 ] || {
+      echo "dev/demo: neochumbyd didn't start:" >&2
+      cat "$demo/neochumbyd.log" >&2
+      exit 1
+    }
+    sleep 0.1
+  done
+  nd="$neochumby/target/release/neochumbyd"
+  key=$("$nd" keygen "$demo/made/neochumby.key")
+  {
+    "$nd" add demo "$key" --address serial --state "$demo/nd"
+    echo name=demo
+  } > "$demo/made/neochumby.conf"
+
+  emu start --psp "$demo/made" --server "$demo/line.sock" "$demo/tree"
+  wait_log 'neochumby: opening home' 100 "the Chumby didn't start"
+  emu wait screen 30 || true
+  # The second row of the app list, after GET APPS.
+  emu tap 160 96
+  wait_log 'neochumby: opening frigate' 30 "the app didn't open"
+  echo "dev/demo: running. dev/demo shot OUT.png shows the screen; dev/demo stop ends it."
+}
+
+command=${1:?$usage}
+shift
+case $command in
+  start) start "$@" ;;
+  stop) stop ;;
+  tap) emu tap "${1:?$usage}" "${2:?$usage}" ;;
+  shot)
+    out=${1:?$usage}
+    case $out in /*) ;; *) out=$PWD/$out ;; esac
+    emu shot "$out"
+    ;;
+  log)
+    emu log
+    echo "-- neochumbyd:"
+    cat "$demo/neochumbyd.log"
+    ;;
+  *)
+    echo "$usage" >&2
+    exit 2
+    ;;
+esac
