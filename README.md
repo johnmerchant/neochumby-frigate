@@ -8,7 +8,7 @@ Classic: an app for [neochumby](https://github.com/johnmerchant/neochumby).
 | ![Four cameras](docs/cameras.png) | ![One camera, live](docs/live.png) |
 | ![The latest detections](docs/events.png) | ![A detection's snapshot](docs/event.png) |
 
-(Every picture here is drawn by the made-up Frigate in this repository.)
+(The pictures are test patterns, from the made-up Frigate in this repository.)
 
 - **Cameras**, four at a time, each brought up to date every five seconds or
   so. Touch one for its live view: a new picture about once a second, and
@@ -130,7 +130,7 @@ cargo deny check
 ```
 
 The tests need neither a Chumby nor Frigate: `tests/fake` is the part of
-Frigate's API that the companion uses, with pictures it draws itself.
+Frigate's API that the companion uses, with test patterns for pictures.
 
 - `src/lib.rs`: what the two halves say to each other
 - `src/ui.rs`, `src/view.rs`: what the screen does, and how it looks

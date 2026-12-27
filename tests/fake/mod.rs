@@ -10,17 +10,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::{ImageFormat, Rgb, RgbImage};
 use serde_json::{Value, json};
 
-/// Name, dashboard order, width and height, and the colours of its sky and
-/// ground.
-type Scene = (&'static str, i64, (u32, u32), [u8; 3], [u8; 3]);
+/// Name, dashboard order, width and height, and the test pattern it shows.
+type Scene = (&'static str, i64, (u32, u32), Pattern);
+
+#[derive(Clone, Copy)]
+enum Pattern {
+    Bars,
+    Crosshatch,
+    Greys,
+    Rings,
+    Checks,
+    Ramps,
+}
 
 const SCENES: [Scene; 6] = [
-    ("front_door", 1, (1280, 720), [150, 196, 232], [120, 128, 120]),
-    ("driveway", 2, (1280, 720), [236, 190, 140], [96, 96, 104]),
-    ("back_garden", 3, (1280, 720), [128, 180, 220], [84, 140, 76]),
-    ("garage", 4, (640, 480), [70, 74, 84], [110, 104, 96]),
-    ("side_gate", 5, (1280, 720), [30, 38, 66], [44, 54, 52]),
-    ("porch", 6, (1280, 720), [200, 206, 214], [150, 120, 92]),
+    ("front_door", 1, (1280, 720), Pattern::Bars),
+    ("driveway", 2, (1280, 720), Pattern::Crosshatch),
+    ("back_garden", 3, (1280, 720), Pattern::Rings),
+    ("garage", 4, (640, 480), Pattern::Greys),
+    ("side_gate", 5, (1280, 720), Pattern::Checks),
+    ("porch", 6, (1280, 720), Pattern::Ramps),
 ];
 
 pub fn now() -> f64 {
@@ -196,8 +205,7 @@ impl Fake {
             ["api", camera, "latest.jpg"] => {
                 let Some(scene) = scene(camera) else { return Reply::status(404) };
                 let offline = state.offline.contains(&scene.0);
-                // Someone walks by the front door, and a car passes the
-                // drive.
+                // A marker crosses these, so that a live view is seen to be.
                 let along = (now() % 20.0) / 20.0;
                 let passing = match camera {
                     "front_door" => Some(("person", along)),
@@ -255,74 +263,78 @@ fn scene(camera: &str) -> Option<&'static Scene> {
     SCENES.iter().find(|s| s.0 == camera)
 }
 
-/// A scene: sky, ground, a house or a fence, and something `along` its way
-/// from left to right, in a box if `boxed`.
-fn picture(scene: &Scene, what: Option<(&str, f64)>, boxed: bool) -> RgbImage {
-    let (name, _, (w, h), sky, ground) = *scene;
-    let horizon = h * 55 / 100;
-    let mut p = RgbImage::from_fn(w, h, |x, y| {
-        let shade = |c: [u8; 3], by: u32| Rgb(c.map(|v| (u32::from(v) * by / 100).min(255) as u8));
-        // A little grain, as a camera has.
-        let grain = (x * 7919 + y * 104_729) % 7;
-        if y < horizon { shade(sky, 70 + 40 * y / horizon + grain) } else { shade(ground, 70 + 45 * y / h + grain) }
-    });
-    let mut block = |x: u32, y: u32, bw: u32, bh: u32, c: [u8; 3]| {
-        for y in y.min(h)..(y + bh).min(h) {
-            for x in x.min(w)..(x + bw).min(w) {
-                p.put_pixel(x, y, Rgb(c));
+/// The colour of `pattern`, `w` by `h`, at `x`, `y`.
+fn pattern(pattern: Pattern, (w, h): (u32, u32), x: u32, y: u32) -> [u8; 3] {
+    let level = |of: u32, all: u32| (of * 255 / all.max(1)).min(255) as u8;
+    // From the middle, with the height as 2.
+    let (dx, dy) = ((f64::from(x) * 2.0 - f64::from(w)) / f64::from(h), f64::from(y) * 2.0 / f64::from(h) - 1.0);
+    let square = dx * dx + dy * dy;
+    match pattern {
+        // Seven bars at three quarters, their blues in reverse, and black,
+        // white and greys under them.
+        Pattern::Bars => {
+            const C: u8 = 191;
+            const BARS: [[u8; 3]; 7] = [[C, C, C], [C, C, 0], [0, C, C], [0, C, 0], [C, 0, C], [C, 0, 0], [0, 0, C]];
+            let bar = (x * 7 / w) as usize;
+            match y * 12 / h {
+                0..=7 => BARS[bar],
+                8 if bar.is_multiple_of(2) => BARS[6 - bar],
+                8 => [16; 3],
+                _ => [[0, 33, 76], [255; 3], [50, 0, 106], [16; 3], [64; 3], [128; 3], [16; 3]][bar],
             }
         }
-    };
-    let (u, v) = (w / 40, h / 40);
-    match name {
-        "front_door" | "porch" => {
-            block(24 * u, 6 * v, 14 * u, 22 * v, [176, 150, 124]);
-            block(28 * u, 14 * v, 4 * u, 14 * v, [92, 46, 38]);
-            block(34 * u, 11 * v, 3 * u, 5 * v, [214, 226, 236]);
+        Pattern::Crosshatch => {
+            let (step, line) = (h / 9, h / 180);
+            let on_line = |v: u32, middle: u32| (v + step * 20 + line / 2 - middle) % step < line;
+            let ring = (square.sqrt() - 0.85).abs() < 0.012;
+            if ring || on_line(x, w / 2) || on_line(y, h / 2) { [235; 3] } else { [24, 36, 72] }
         }
-        "garage" => {
-            for i in 0..5 {
-                block(8 * u, (6 + 5 * i) * v, 24 * u, 4 * v, [150, 152, 158]);
-            }
+        // Steps from black to white, and back under them.
+        Pattern::Greys => {
+            let step = x * 11 / w;
+            [level(if y < h / 2 { step } else { 10 - step }, 10); 3]
         }
-        _ => {
-            for i in 0..14 {
-                block((1 + 3 * i) * u, 14 * v, 2 * u, 9 * v, [134, 106, 78]);
-            }
+        // A zone plate: rings closer together the further out.
+        Pattern::Rings => [(127.5 + 127.5 * (square * 24.0).cos()) as u8; 3],
+        Pattern::Checks => {
+            let side = h / 9;
+            if (x / side + y / side).is_multiple_of(2) { [208; 3] } else { [40; 3] }
+        }
+        // Red, green, blue and white, each from nothing to full.
+        Pattern::Ramps => {
+            let v = level(x, w);
+            [[v, 0, 0], [0, v, 0], [0, 0, v], [v; 3]][(y * 4 / h) as usize]
         }
     }
-    if let Some((label, along)) = what {
-        let x = (f64::from(w) * (0.04 + 0.8 * along)) as u32;
-        let (y, bw, bh) = match label {
-            "person" => {
-                block(x + u, 17 * v, 2 * u, 3 * v, [224, 180, 150]);
-                block(x, 20 * v, 4 * u, 9 * v, [196, 52, 48]);
-                block(x + u / 2, 29 * v, u, 7 * v, [40, 48, 92]);
-                block(x + 5 * u / 2, 29 * v, u, 7 * v, [40, 48, 92]);
-                (16, 4, 21)
-            }
-            "car" => {
-                block(x + 2 * u, 22 * v, 5 * u, 4 * v, [170, 200, 214]);
-                block(x, 26 * v, 9 * u, 5 * v, [36, 92, 170]);
-                block(x + u, 30 * v, 2 * u, 3 * v, [24, 24, 26]);
-                block(x + 6 * u, 30 * v, 2 * u, 3 * v, [24, 24, 26]);
-                (21, 9, 13)
-            }
-            _ => {
-                block(x, 28 * v, 4 * u, 3 * v, [128, 84, 48]);
-                block(x + 3 * u, 25 * v, 2 * u, 3 * v, [128, 84, 48]);
-                block(x, 31 * v, u / 2, 3 * v, [98, 62, 36]);
-                block(x + 3 * u, 31 * v, u / 2, 3 * v, [98, 62, 36]);
-                (24, 5, 11)
-            }
-        };
-        if boxed {
-            let (x, y, bw, bh, t) = (x.saturating_sub(u / 2), y * v, bw * u + u, bh * v, h / 120);
-            let c = [80, 230, 90];
-            block(x, y, bw, t, c);
-            block(x, y + bh, bw, t, c);
-            block(x, y, t, bh, c);
-            block(x + bw, y, t, bh, c);
+}
+
+/// A scene's test pattern, with a target `along` its way from left to right
+/// where `what` was detected, in a box if `boxed`.
+fn picture(scene: &Scene, what: Option<(&str, f64)>, boxed: bool) -> RgbImage {
+    let (_, _, (w, h), kind) = *scene;
+    let mut p = RgbImage::from_fn(w, h, |x, y| Rgb(pattern(kind, (w, h), x, y)));
+    let Some((label, along)) = what else { return p };
+    let (u, v) = (w / 40, h / 40);
+    // As tall or as wide as what it stands for.
+    let (y, bw, bh) = match label {
+        "person" => (14 * v, 5 * u, 22 * v),
+        "car" => (20 * v, 10 * u, 13 * v),
+        _ => (24 * v, 6 * u, 10 * v),
+    };
+    let x = (f64::from(w) * (0.02 + 0.7 * along)) as u32;
+    let t = h / 120;
+    for (px, py) in (y..(y + bh).min(h)).flat_map(|py| (x..(x + bw).min(w)).map(move |px| (px, py))) {
+        let from = |at: u32, start: u32, size: u32| f64::from(at - start) * 2.0 / f64::from(size) - 1.0;
+        let out = from(px, x, bw).hypot(from(py, y, bh));
+        let edge = px < x + t || px >= x + bw - t || py < y + t || py >= y + bh - t;
+        if boxed && edge {
+            p.put_pixel(px, py, Rgb([80, 230, 90]));
+        } else if out < 0.86 {
+            p.put_pixel(
+                px,
+                py,
+                Rgb(if ((out / 0.86 * 4.0) as u32).is_multiple_of(2) { [214, 40, 40] } else { [250; 3] }),
+            );
         }
     }
     p
