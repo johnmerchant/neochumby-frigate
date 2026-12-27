@@ -198,8 +198,14 @@ fn what_goes_wrong_is_said() {
 
 /// A stand-in that speaks TLS as 127.0.0.1, with a certificate signed by an
 /// authority made here, or by itself, as Frigate's own is. With it, the
-/// authority's PEM, and the certificate.
+/// authority's PEM, and the certificate. Its key exchanges are rustls's
+/// with ring, none of them post-quantum.
 fn secure(own: bool) -> (Fake, String, CertificateDer<'static>) {
+    #[allow(deprecated)]
+    secure_with(own, rustls::crypto::ring::default_provider())
+}
+
+fn secure_with(own: bool, provider: rustls::crypto::CryptoProvider) -> (Fake, String, CertificateDer<'static>) {
     let name = vec!["127.0.0.1".to_string()];
     let key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::new()).unwrap();
@@ -208,9 +214,6 @@ fn secure(own: bool) -> (Fake, String, CertificateDer<'static>) {
     let params = CertificateParams::new(name).unwrap();
     let cert = if own { params.self_signed(&key).unwrap() } else { params.signed_by(&key, &ca).unwrap() };
     let der = cert.der().clone();
-    // As in src/server/tls.rs.
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -240,6 +243,20 @@ fn an_authority_of_the_owner_s() {
     // A name that isn't the certificate's.
     dir.settings(&format!("url=https://localhost:{}\nca=ca.pem\n", fake.address.port()));
     assert_eq!(cameras(&mut s), Err(Problem::Certificate));
+}
+
+/// A server that takes nothing but the post-quantum key exchange is
+/// answered with it (one without it, in the tests around this, still is).
+#[test]
+fn a_post_quantum_key_exchange() {
+    #[allow(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    let only = rustls::crypto::CryptoProvider { kx_groups: vec![neochumby_proto::pq::X25519MLKEM768], ..ring };
+    let (fake, ca, _) = secure_with(false, only);
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("ca.pem"), ca).unwrap();
+    dir.settings(&format!("url=https://{}\nca=ca.pem\n", fake.address));
+    assert_eq!(cameras(&mut dir.server()).unwrap().0.len(), 6);
 }
 
 #[test]

@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: johnmerchant/neochumby
-          ref: 3387ec6c50bed256e06b25bd3f10ff26393c6fcb
+          ref: 297bc4844902f593d8e99f3c9065f57e30152939
           path: target/neochumby
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-10-16

@@ -89,11 +89,9 @@ pub struct Tls(Arc<ClientConfig>);
 
 impl Tls {
     pub fn new(ca: Option<&Path>, only: Option<[u8; 32]>) -> io::Result<Tls> {
-        // ring has no post-quantum key exchange, which is why rustls calls
-        // this deprecated. neochumby-proto has one to add to it (pq.rs), in
-        // the release after 0.0.3.
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        // Offers a post-quantum key exchange, X25519MLKEM768, first, and
+        // then those that a server without it has.
+        let provider = neochumby_proto::pq::https_provider();
         let mut roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         if let Some(ca) = ca {
             let mut any = false;

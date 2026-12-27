@@ -44,14 +44,14 @@ access = ["fb", "touch"]
 
 [dependencies]
 embedded-graphics = "0.8"
-neochumby-proto = "0.0.3"
+neochumby-proto = "0.0.4"
 serde = { version = "1", features = ["derive"] }
 
 # The Chumby's programs. Elsewhere the screen's layout, drawing and logic
 # are tested without one.
 [target.'cfg(target_arch = "arm")'.dependencies]
-neochumby = "0.0.8"
-neochumby-sys = "0.0.11"
+neochumby = "0.0.9"
+neochumby-sys = "0.0.13"
 
 # The companion's. tools/tree builds every program for the Chumby too, where
 # the companion never runs and goes without these.

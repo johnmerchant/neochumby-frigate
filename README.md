@@ -44,7 +44,7 @@ nothing else: not the network.
 ## Installing it
 
 You need a neochumbyd and a paired Chumby, as neochumby's README describes,
-and Frigate where neochumbyd's machine can reach it. In a checkout of
+both from neochumby v2026.12.1 or later, and Frigate where neochumbyd's machine can reach it. In a checkout of
 neochumby, add the app to your tree, pinned to a commit of this repository:
 
 ```sh
@@ -86,6 +86,11 @@ the companion refuses a file with a password in it that others can read
 neochumbyd's, or with `--app-uids` the app's own, which owns the directory.
 The password is never logged or sent to the Chumby, and is sent to Frigate
 only over https (or to neochumbyd's own machine).
+
+**Post-quantum.** Over https the companion offers X25519MLKEM768 first, so
+that what is recorded today stays secret from a later quantum computer, and
+uses it if Frigate's web server (or the proxy before it) has it; else an
+ordinary key exchange.
 
 **The certificate.** On port 8971 Frigate makes itself a certificate that
 nobody signed, so the app says "Certificate not trusted", and neochumbyd's
